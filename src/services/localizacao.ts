@@ -4,6 +4,7 @@
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
+import { Alert, Platform } from 'react-native';
 import { api } from './api';
 
 export const TAREFA = 'mercado-frete-localizacao';
@@ -31,6 +32,24 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TAREFA, async (
   await enviarPosicao(p.latitude, p.longitude).catch(() => {});
 });
 
+/**
+ * Aviso exigido pela Google Play (e recomendado pela Apple) antes de pedir a localização em segundo
+ * plano: o que é coletado, para quê e que continua com o app fechado. A pessoa escolhe antes do pedido do sistema.
+ */
+function avisoSegundoPlano(): Promise<boolean> {
+  return new Promise((resolve) =>
+    Alert.alert(
+      'Localização em segundo plano',
+      'O MOVI coleta a localização do seu celular para enviar corridas próximas a você e mostrar ao cliente o trajeto da entrega, inclusive quando o app está fechado ou fora de uso, enquanto você estiver online como motorista. A localização não é usada quando você fica offline.',
+      [
+        { text: 'Agora não', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Continuar', onPress: () => resolve(true) },
+      ],
+      { cancelable: false },
+    ),
+  );
+}
+
 /** Começa a enviar a posição. Retorna se conseguiu também em segundo plano. */
 export async function iniciarRastreio(): Promise<{ segundoPlano: boolean }> {
   const frente = await Location.requestForegroundPermissionsAsync();
@@ -38,7 +57,9 @@ export async function iniciarRastreio(): Promise<{ segundoPlano: boolean }> {
   await Notifications.requestPermissionsAsync().catch(() => {});
   let segundoPlano = false;
   try {
-    segundoPlano = (await Location.requestBackgroundPermissionsAsync()).status === 'granted';
+    const ja = (await Location.getBackgroundPermissionsAsync()).status === 'granted';
+    // Só pede (e mostra o aviso) quando ainda não foi permitido; no web não há segundo plano.
+    segundoPlano = ja || (Platform.OS !== 'web' && (await avisoSegundoPlano()) && (await Location.requestBackgroundPermissionsAsync()).status === 'granted');
   } catch {
     segundoPlano = false;
   }
