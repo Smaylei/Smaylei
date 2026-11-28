@@ -47,6 +47,7 @@ export type ConfigServidor = {
   motoKmIncluso: number;
   motoPorKm: number;
   motoRepassePct: number;
+  motoUrgencia?: boolean;
   deslocamentoPadraoKm: number;
   deslocamentoMaxKm: number;
   deliveryMensalidade: number;

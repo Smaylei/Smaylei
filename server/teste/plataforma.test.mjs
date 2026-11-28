@@ -562,7 +562,13 @@ test('preço: deslocamento do motorista até a coleta + coleta até o destino; m
   assert.equal(moto.valor, cliente(moto.km), JSON.stringify(moto)); // agendado: sem urgência
   assert.ok(moto.km >= 3); // inclui o deslocamento padrão até a coleta
   const motoAgora = (await call('/v2/cotacoes', { metodo: 'POST', token: cli, corpo: { ...base, agendado: false, servico: 'buscar', veiculo: 'moto' } })).d.d;
-  assert.equal(motoAgora.valor, Math.round(cliente(motoAgora.km) * 1.1 * 100) / 100); // agora: + urgência (10%)
+  assert.equal(motoAgora.valor, cliente(motoAgora.km)); // agora: sem urgência na moto (padrão)
+  assert.equal(motoAgora.urgencia, 0);
+  await call('/v2/admin/config', { metodo: 'PUT', token: ADM, corpo: { motoUrgencia: true } });
+  const motoUrg = (await call('/v2/cotacoes', { metodo: 'POST', token: cli, corpo: { ...base, agendado: false, servico: 'buscar', veiculo: 'moto' } })).d.d;
+  assert.equal(motoUrg.valor, Math.round(cliente(motoUrg.km) * 1.1 * 100) / 100); // com a chave ligada: + urgência (10%)
+  await call('/v2/admin/config', { metodo: 'PUT', token: ADM, corpo: { motoUrgencia: false } });
+  assert.equal((await call('/v2/config')).d.motoUrgencia, false);
   await call('/v2/admin/config', { metodo: 'PUT', token: ADM, corpo: { motoMinimo: 10, motoPorKm: 2 } });
   const nova = (await call('/v2/cotacoes', { metodo: 'POST', token: cli, corpo: { ...base, servico: 'buscar', veiculo: 'moto' } })).d.d;
   assert.equal(nova.valor, Math.round(Math.round((10 + Math.max(0, nova.km - 2) * 2) * 100) / 100 * (95 / 80) * 100) / 100);

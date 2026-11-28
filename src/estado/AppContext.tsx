@@ -102,6 +102,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             motoKmIncluso: c.motoKmIncluso ?? MOTO_PADRAO.motoKmIncluso,
             motoPorKm: c.motoPorKm ?? MOTO_PADRAO.motoPorKm,
             motoRepassePct: c.motoRepassePct ?? MOTO_PADRAO.motoRepassePct,
+            motoUrgencia: c.motoUrgencia ?? MOTO_PADRAO.motoUrgencia,
           });
         if (c?.locais) setLocais((antes) => (JSON.stringify(antes) === JSON.stringify(c.locais) ? antes : c.locais!));
       })

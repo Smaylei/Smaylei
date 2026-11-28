@@ -36,6 +36,7 @@ export default function ServicosAdmin() {
         motoKmIncluso: c.motoKmIncluso,
         motoPorKm: c.motoPorKm,
         motoRepassePct: c.motoRepassePct,
+        motoUrgencia: !!c.motoUrgencia,
         comissaoMotoristaPct: c.comissaoMotoristaPct,
         deslocamentoPadraoKm: c.deslocamentoPadraoKm,
         deslocamentoMaxKm: c.deslocamentoMaxKm,
@@ -159,11 +160,20 @@ export default function ServicosAdmin() {
               bloqueado={salvando}
             />
           ))}
+        {lib.motoAtivo && (
+          <Linha
+            titulo="⚡ Urgência no pedido para agora"
+            sub={lib.motoUrgencia ? 'A moto soma a taxa de urgência, como o carro.' : 'Moto custa o mesmo agora ou agendado (sem urgência).'}
+            rotulos={['Cobrar', 'Sem urgência']}
+            valor={lib.motoUrgencia}
+            onChange={() => salvar({ ...lib, motoUrgencia: !lib.motoUrgencia })}
+            bloqueado={salvando}
+          />
+        )}
         <Text style={[s.item, { marginTop: 10 }]}>Tabela da moto</Text>
         <Text style={s.sub}>
           Km totais = moto até a coleta + coleta até o destino. O motoboy recebe {lib.motoRepassePct}% da tabela: como ele fica com {lib.comissaoMotoristaPct}% do que o cliente
-          paga, o cliente paga a tabela + {String(Math.round((fatorMoto(lib) - 1) * 10000) / 100).replace('.', ',')}%. Pedido para agora soma a urgência também na moto (e o motoboy
-          recebe a parte dele sobre ela).
+          paga, o cliente paga a tabela + {String(Math.round((fatorMoto(lib) - 1) * 10000) / 100).replace('.', ',')}%. {lib.motoUrgencia ? 'Pedido para agora soma a urgência também na moto.' : 'Sem taxa de urgência na moto: o preço é o mesmo agora ou agendado.'}
         </Text>
         <View style={s.tabela}>
           {(

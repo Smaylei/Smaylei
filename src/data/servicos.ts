@@ -184,9 +184,19 @@ export const VEICULOS: { id: Veiculo; nome: string; icone: string }[] = [
  * valor mínimo que cobre os primeiros km + valor por km excedente (km totais: moto até a coleta +
  * coleta até o destino). Padrão: R$ 9,00 até 2 km + R$ 1,80 por km acima de 2 km.
  */
-export type ConfigMoto = { motoAtivo: boolean; motoServicos: ServicoId[]; motoMinimo: number; motoKmIncluso: number; motoPorKm: number; motoRepassePct: number };
+export type ConfigMoto = {
+  motoAtivo: boolean;
+  motoServicos: ServicoId[];
+  motoMinimo: number;
+  motoKmIncluso: number;
+  motoPorKm: number;
+  motoRepassePct: number;
+  /** Cobrar a urgência do pedido "agora" também na moto (padrão: não; moto custa o mesmo agora ou agendado). */
+  motoUrgencia: boolean;
+};
 export const MOTO_PADRAO: ConfigMoto = {
   motoAtivo: true,
+  motoUrgencia: false,
   motoServicos: ['buscar', 'encomenda', 'loja_entrega'],
   motoMinimo: 9,
   motoKmIncluso: 2,
@@ -235,11 +245,11 @@ export type Percurso = { kmDesloc: number; minDesloc: number; kmViagem: number; 
 /**
  * Preço de qualquer serviço: deslocamento do motorista até a coleta + viagem da coleta ao destino
  * (na borracharia, ida e volta e a espera), com as tarifas Uber/99, a margem e a urgência do Admin.
- * Moto: tabela própria (mínimo + km excedente) sobre os km totais; a urgência do pedido "agora" vale igual.
+ * Moto: tabela própria (mínimo + km excedente) sobre os km totais; sem urgência (a não ser que o Admin ligue).
  */
 export function precoServico(p: Percurso, cfg: ConfigPreco, servico: ServicoId, agendado: boolean, veiculo: Veiculo = 'carro') {
   // Delivery: sem acréscimo de urgência, a não ser que o Admin ligue.
-  const semUrgencia = agendado || (servico === 'delivery' && !cfg.deliveryUrgencia);
+  const semUrgencia = agendado || (servico === 'delivery' && !cfg.deliveryUrgencia) || (veiculo === 'moto' && !cfg.motoUrgencia);
   if (veiculo === 'moto') return precoFrete(precoMoto(p.kmDesloc + p.kmViagem, cfg), semUrgencia, cfg.urgencia);
   const espera = servico === 'borracharia' ? (cfg.esperaBorrachariaMin ?? 20) : 0;
   const t = { kmIda: p.kmDesloc, minIda: p.minDesloc + espera, kmVolta: p.kmViagem, minVolta: p.minViagem };
