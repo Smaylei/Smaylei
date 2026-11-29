@@ -8,6 +8,7 @@ import { cores, raio, sombra } from '../components/tema';
 import { VEICULOS, type Veiculo } from '../data/servicos';
 import { useApp } from '../estado/AppContext';
 import { api, enviarFoto, ErroApi, guardarToken, lerToken } from '../services/api';
+import { registrarPush } from '../services/push';
 import { cpfValido, formatarCpf } from '../services/cpf';
 
 type Eu = { nome: string; telefone: string; carro: string; placa: string; veiculo?: Veiculo; cor?: string; pix?: string; temSelfie: boolean; temCnh: boolean };
@@ -71,6 +72,7 @@ export default function CadastroMotorista() {
       if (!temConta) {
         const r = await api<{ token: string }>(null, '/v2/motoristas', { method: 'POST', corpo: { nome: nome.trim(), cpf, telefone, carro, placa, cor, veiculo, senha } });
         await guardarToken('motorista', r.token);
+        registrarPush('motorista');
         setTemConta(true);
       }
       const envia = async (tipo: 'selfie' | 'cnh', uri: string | null) => {

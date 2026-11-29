@@ -31,10 +31,17 @@ const central = new Central(ctx, env);
 env.CENTRAL = { idFromName: () => 'x', get: () => ({ fetch: (r) => central.fetch(r) }) };
 let linkCriado;
 // Pagar.me simulada (sandbox): pedidos, estornos e recebedores.
+// Push da Expo simulado: guarda as mensagens; o token "morto" responde como app desinstalado.
+const pushes = [];
 const pg = { pedidos: new Map(), estornos: [], recebedores: new Map(), ultimo: null, n: 0, cartoesExcluidos: [], tds: 0 };
 const respPg = (d, status = 200) => new Response(JSON.stringify(d), { status });
 globalThis.fetch = async (url, init) => {
   url = String(url);
+  if (url === 'https://exp.host/--/api/v2/push/send') {
+    const msgs = JSON.parse(init.body);
+    pushes.push(...msgs);
+    return new Response(JSON.stringify({ data: msgs.map((m) => (m.to.includes('morto') ? { status: 'error', details: { error: 'DeviceNotRegistered' } } : { status: 'ok', id: 'x' })) }));
+  }
   if (url === 'https://3ds-sdx.stone.com.br/v2/tds-token') {
     assert.match(init.headers.authorization, /^Basic /);
     pg.tds++;
@@ -1325,4 +1332,88 @@ test('taxa de serviço (5%): o solicitante paga, o motorista recebe o que viu no
   assert.equal(pg.ultimo.payments[0].split[0].amount, 3600); // loja: os produtos cheios
 
   await call('/v2/admin/config', { metodo: 'PUT', token: ADM, corpo: { gateway: 'infinitepay', taxaServicoPct: 0 } });
+});
+
+test('notificações no celular: oferta aos motoristas próximos, aceite, chegada, chat, cancelamento e pedidos do delivery', async () => {
+  await call('/v2/admin/config', { metodo: 'PUT', token: ADM, corpo: { gateway: 'infinitepay', taxaServicoPct: 0 } });
+  const para = (tk) => pushes.filter((m) => m.to === tk);
+  const cli = (await call('/v2/clientes', { metodo: 'POST', corpo: { nome: 'Nora Push', cpf: gerarCpf(344455566), telefone: '47911116666', endereco: 'Rua N, 1, Centro', lat: -26.479, lon: -48.99 } })).d.token;
+  const m = (await call('/v2/motoristas', { metodo: 'POST', corpo: { nome: 'Otto Push', cpf: gerarCpf(355544433), telefone: '47966665555', carro: 'Sandero', placa: 'OTT1P23' } })).d;
+  const longe = (await call('/v2/motoristas', { metodo: 'POST', corpo: { nome: 'Paulo Longe', cpf: gerarCpf(366655544), telefone: '47966667777', carro: 'Ka', placa: 'PAU1L23' } })).d;
+  for (const x of [m, longe]) {
+    await call(`/v2/admin/motoristas/${x.id}/status`, { metodo: 'POST', token: ADM, corpo: { status: 'aprovado' } });
+    await call('/v2/arquivos?tipo=selfie', { metodo: 'POST', token: x.token, bruto: JPG, tipo: 'image/jpeg' });
+    await call('/v2/arquivos?tipo=cnh', { metodo: 'POST', token: x.token, bruto: JPG, tipo: 'image/jpeg' });
+    await call('/v2/eu/livre', { metodo: 'POST', token: x.token });
+  }
+  await online(m.token, COOPER);
+  await online(longe.token, { lat: -26.0, lon: -48.6 }); // a mais de 25 km da coleta
+  // cada um registra o aparelho; token inválido é recusado
+  assert.equal((await call('/v2/eu/push', { metodo: 'POST', token: cli, corpo: { token: 'abc' } })).s, 400);
+  const T = { cli: 'ExponentPushToken[cli-nora]', mot: 'ExponentPushToken[mot-otto]', longe: 'ExponentPushToken[mot-paulo]' };
+  assert.equal((await call('/v2/eu/push', { metodo: 'POST', token: cli, corpo: { token: T.cli, plataforma: 'android' } })).s, 200);
+  await call('/v2/eu/push', { metodo: 'POST', token: m.token, corpo: { token: T.mot, plataforma: 'android' } });
+  await call('/v2/eu/push', { metodo: 'POST', token: longe.token, corpo: { token: T.longe, plataforma: 'android' } });
+
+  // corrida paga: só o motorista perto recebe a oferta
+  const c = (await call('/v2/corridas', { metodo: 'POST', token: cli, corpo: { servico: 'comigo', coleta: { localId: 'cooper' }, agendado: false } })).d;
+  assert.equal(para(T.mot).length, 0); // ainda não pagou
+  await pagar(c.id);
+  const oferta = para(T.mot).at(-1);
+  assert.match(oferta.title, /Nova corrida agora/);
+  assert.match(oferta.body, /você recebe R\$/);
+  assert.equal(oferta.data.url, '/motorista');
+  assert.equal(oferta.channelId, 'movi');
+  assert.equal(para(T.longe).length, 0);
+  // aceite → cliente; chegada → cliente; chat nos dois sentidos
+  await call(`/v2/ofertas/${c.id}/aceitar`, { metodo: 'POST', token: m.token });
+  assert.match(para(T.cli).at(-1).title, /Otto aceitou a sua corrida/);
+  assert.equal(para(T.cli).at(-1).data.url, `/corrida/${c.id}`);
+  await call(`/v2/corridas/${c.id}/cheguei`, { metodo: 'POST', token: m.token, corpo: COOPER });
+  assert.match(para(T.cli).at(-1).title, /Otto chegou/);
+  await call(`/v2/corridas/${c.id}/mensagens`, { metodo: 'POST', token: cli, corpo: { texto: 'Estou no caixa 3' } });
+  assert.deepEqual([para(T.mot).at(-1).title, para(T.mot).at(-1).body, para(T.mot).at(-1).data.url], ['💬 Cliente', 'Estou no caixa 3', `/chat/${c.id}`]);
+  await call(`/v2/corridas/${c.id}/mensagens`, { metodo: 'POST', token: m.token, corpo: { texto: 'Já vou' } });
+  assert.equal(para(T.cli).at(-1).title, '💬 Otto');
+  // cliente cancela → motorista avisado; o cliente não recebe aviso da própria ação
+  const antes = para(T.cli).length;
+  await call(`/v2/corridas/${c.id}/cancelar`, { metodo: 'POST', token: cli });
+  assert.match(para(T.mot).at(-1).body, /O cliente cancelou/);
+  assert.equal(para(T.cli).length, antes);
+  await call('/v2/eu/livre', { metodo: 'POST', token: m.token });
+
+  // app desinstalado: o token some sozinho
+  await call('/v2/eu/push', { metodo: 'POST', token: cli, corpo: { token: 'ExponentPushToken[morto]' } });
+  const c2 = (await call('/v2/corridas', { metodo: 'POST', token: cli, corpo: { servico: 'comigo', coleta: { localId: 'cooper' }, agendado: false } })).d;
+  await pagar(c2.id);
+  await call(`/v2/ofertas/${c2.id}/aceitar`, { metodo: 'POST', token: m.token });
+  assert.ok(pushes.some((x) => x.to === 'ExponentPushToken[morto]'));
+  const n = pushes.length;
+  await call(`/v2/corridas/${c2.id}/mensagens`, { metodo: 'POST', token: m.token, corpo: { texto: 'Oi' } });
+  assert.deepEqual(pushes.slice(n).map((x) => x.to), [T.cli]); // o morto não recebe mais
+  await call(`/v2/corridas/${c2.id}/cancelar`, { metodo: 'POST', token: cli });
+  await call('/v2/eu/livre', { metodo: 'POST', token: m.token });
+
+  // delivery: loja recebe "novo pedido"; cliente recebe "loja aceitou"
+  const lj = await call('/v2/lojistas', { metodo: 'POST', corpo: { lojaNome: 'Pastel da Nora', nome: 'Nora Loja', cpf: gerarCpf(377766655), telefone: '47 98888-7777', senha: 'pastel12', endereco: 'Rua P, 2, Centro', lat: -26.4771, lon: -48.9931 } });
+  await call(`/v2/admin/lojistas/${lj.d.id}/status`, { metodo: 'POST', token: ADM, corpo: { status: 'aprovado' } });
+  await call('/v2/eu/push', { metodo: 'POST', token: lj.d.token, corpo: { token: 'ExponentPushToken[loja-nora]' } });
+  const mens = (await call('/v2/loja/mensalidade', { metodo: 'POST', token: lj.d.token })).d;
+  await pagar(mens.id);
+  const pastel = (await call('/v2/loja/produtos', { metodo: 'POST', token: lj.d.token, corpo: { nome: 'Pastel de carne', preco: 8 } })).d;
+  await call('/v2/loja', { metodo: 'PUT', token: lj.d.token, corpo: { aberta: true } });
+  const ped = (await call('/v2/pedidos', { metodo: 'POST', token: cli, corpo: { lojaId: lj.d.id, itens: [{ produtoId: pastel.id, qtd: 2 }] } })).d;
+  await pagar(ped.id);
+  const novo = para('ExponentPushToken[loja-nora]').at(-1);
+  assert.match(novo.title, new RegExp(`Novo pedido #${ped.codigo}`));
+  assert.equal(novo.data.url, '/pedidos-loja');
+  await call(`/v2/loja/pedidos/${ped.id}/aceitar`, { metodo: 'POST', token: lj.d.token });
+  assert.match(para(T.cli).at(-1).title, /Pastel da Nora aceitou o pedido/);
+  assert.match(para(T.mot).at(-1).title, /Nova corrida agora/); // a entrega vira oferta para o motorista
+  // sair: o aparelho deixa de receber
+  assert.equal((await call('/v2/eu/push', { metodo: 'DELETE', token: cli, corpo: { token: T.cli } })).s, 200);
+  const k = pushes.length;
+  await call(`/v2/loja/pedidos/${ped.id}`, { token: lj.d.token });
+  await call('/v2/admin/delivery/pedidos/' + ped.id + '/cancelar', { metodo: 'POST', token: ADM });
+  assert.equal(pushes.slice(k).filter((x) => x.to === T.cli).length, 0);
 });

@@ -6,17 +6,16 @@ import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { Alert, Platform } from 'react-native';
 import { api } from './api';
+import { push } from './push';
 
 export const TAREFA = 'movi-localizacao';
 let ultimasOfertas = 0;
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
-});
 
 export async function enviarPosicao(lat: number, lon: number) {
   const r = await api<{ ofertas: number }>('motorista', '/v2/eu/local', { method: 'POST', corpo: { lat, lon } });
-  if (r.ofertas > ultimasOfertas) {
+  // Com a notificação do servidor ligada, ela já avisa da corrida nova (sem repetir aqui).
+  if (r.ofertas > ultimasOfertas && !push.ativo) {
     await Notifications.scheduleNotificationAsync({
       content: { title: '🛒 Nova corrida disponível', body: 'Abra o MOVI Motorista para aceitar.', sound: true },
       trigger: null,

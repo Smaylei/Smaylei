@@ -61,6 +61,7 @@ import { conferir, gerarHash, senhaProvisoria, senhaValida } from './senha';
 import { brl, DIA, erro, iso, json, MIN, novoId, r2, soDigitos, type Linha } from './util';
 import { COLUNAS_DELIVERY, Delivery, ESQUEMA_DELIVERY } from './delivery';
 import * as Pagarme from './pagarme';
+import { enviarPush, ESTADO_CORRIDA, partes, type Push } from './push';
 
 export { erro, json } from './util';
 import { distanciaRetaKm, URGENCIA_PADRAO, type Tarifa, type Urgencia } from '../../src/services/preco';
@@ -203,6 +204,9 @@ CREATE INDEX IF NOT EXISTS cobrancas_order ON cobrancas(order_id);
 CREATE TABLE IF NOT EXISTS cartoes (
   id TEXT PRIMARY KEY, cliente_id TEXT NOT NULL, bandeira TEXT NOT NULL, final TEXT NOT NULL, mes INTEGER, ano INTEGER, criado_em TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS cartoes_cliente ON cartoes(cliente_id);
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token TEXT NOT NULL, dono_id TEXT NOT NULL, papel TEXT NOT NULL, plataforma TEXT, atualizado_em TEXT NOT NULL, PRIMARY KEY (token, dono_id));
+CREATE INDEX IF NOT EXISTS push_dono ON push_tokens(dono_id);
 CREATE TABLE IF NOT EXISTS gorjetas (
   id TEXT PRIMARY KEY, corrida_id TEXT NOT NULL, cliente_id TEXT NOT NULL, motorista_id TEXT NOT NULL, valor REAL NOT NULL, status TEXT NOT NULL,
   checkout_url TEXT, slug TEXT, transaction_nsu TEXT, metodo TEXT, receipt_url TEXT, criado_em TEXT NOT NULL, pago_em TEXT)
@@ -280,6 +284,15 @@ export class Central extends DurableObject<Env> {
       }
       this.migrarV3();
       this.migrarV4();
+      // Notificações: o último estado avisado de cada corrida/pedido (os que já existem não geram aviso).
+      for (const [tabela, expr] of [['corridas', ESTADO_CORRIDA], ['pedidos', 'status']] as const) {
+        try {
+          this.sql.exec(`ALTER TABLE ${tabela} ADD COLUMN notif_estado TEXT`);
+          this.sql.exec(`UPDATE ${tabela} SET notif_estado=${expr}`);
+        } catch {
+          // coluna já existe
+        }
+      }
     });
   }
 
@@ -511,7 +524,7 @@ export class Central extends DurableObject<Env> {
     // Só contagens (sem dados pessoais): ajuda a entender um "nenhum motorista livre".
     const n = (q: string, ...x: unknown[]) => Number(this.um(q, ...x)?.n ?? 0);
     const diag = {
-      v: 10,
+      v: 11,
       online: n(`SELECT COUNT(*) AS n FROM motoristas WHERE status='aprovado' AND online=1`),
       comPosicao: n(`SELECT COUNT(*) AS n FROM motoristas WHERE status='aprovado' AND online=1 AND loc_em > ?`, iso(agora - LOC_VALIDA_MIN * MIN)),
       livres,
@@ -960,6 +973,117 @@ export class Central extends DurableObject<Env> {
     return json(this.cobrancaView(this.um(`SELECT * FROM cobrancas WHERE id=?`, id)!));
   }
 
+  // ---------- notificações no celular ----------
+  /** Manda um aviso para os aparelhos dessas pessoas (sem esperar; tokens inválidos são apagados). */
+  private push(donos: unknown[], titulo: string, corpo: string, url?: string) {
+    const ids = [...new Set(donos.filter(Boolean).map(String))];
+    if (!ids.length) return;
+    const tokens = this.q(`SELECT token FROM push_tokens WHERE dono_id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    if (!tokens.length) return;
+    const lista: Push[] = [...new Set(tokens.map((t) => String(t.token)))].map((token) => ({ token, titulo, corpo, url }));
+    this.ctx.waitUntil(
+      enviarPush(lista)
+        .then((ruins) => ruins.forEach((t) => this.sql.exec(`DELETE FROM push_tokens WHERE token=?`, t)))
+        .catch(() => {}),
+    );
+  }
+
+  /** Corrida nova procurando motorista: avisa os parceiros que podem pegar (veículo, livres e, se for agora, por perto). */
+  private notificarOfertas(c: Linha) {
+    const agora = Date.now();
+    const veic = String(c.veiculo ?? 'carro');
+    const recusou = new Set(this.q(`SELECT motorista_id FROM recusas WHERE corrida_id=?`, c.id).map((r) => String(r.motorista_id)));
+    const bloco = { inicio: Date.parse(String(c.inicio)), fim: Date.parse(String(c.fim)) };
+    const perto = (m: Linha) =>
+      !!m.online && !!m.loc_em && Date.parse(String(m.loc_em)) > agora - LOC_VALIDA_MIN * MIN && m.lat != null &&
+      distanciaRetaKm(Number(m.lat), Number(m.lon), Number(c.coleta_lat), Number(c.coleta_lon)) <= 25;
+    const mots = this.q(`SELECT * FROM motoristas WHERE status='aprovado' AND COALESCE(veiculo,'carro')=? AND id IN (SELECT dono_id FROM push_tokens)`, veic)
+      .filter((m) => !recusou.has(String(m.id)) && (c.agendado ? true : perto(m)) && this.livreDoMotorista(m.id, bloco));
+    if (!mots.length) return;
+    const titulo = c.agendado ? `📅 Corrida agendada · ${c.janela}` : `🚨 Nova corrida ${veic === 'moto' ? 'de moto ' : ''}agora`;
+    const rota = `${c.coleta_nome ?? c.mercado_nome} → ${c.entrega_nome ?? 'casa'}`;
+    for (const m of mots) this.push([m.id], titulo, `${rota} · você recebe ${brl(this.ganhoDe(c))}`, c.agendado ? '/agenda-corridas' : '/motorista');
+  }
+
+  /** Depois de cada requisição: o que mudou nas corridas e pedidos vira aviso para quem precisa saber. */
+  private notificarMudancas() {
+    const recente = iso(Date.now() - 2 * DIA);
+    const mudaram = this.q(
+      `SELECT *, ${ESTADO_CORRIDA} AS estado_novo FROM corridas WHERE notif_estado IS NOT (${ESTADO_CORRIDA})
+         AND (status NOT IN ('entregue','cancelado') OR COALESCE(entregue_em, cancelado_em, criado_em) > ?) LIMIT 50`,
+      recente,
+    );
+    for (const c of mudaram) {
+      this.sql.exec(`UPDATE corridas SET notif_estado=? WHERE id=?`, c.estado_novo, c.id);
+      try {
+        this.avisarCorrida(c, partes(c.notif_estado), partes(c.estado_novo));
+      } catch {
+        // segue para as próximas
+      }
+    }
+    const pedidos = this.q(
+      `SELECT * FROM pedidos WHERE notif_estado IS NOT status AND (status NOT IN ('entregue','cancelado') OR COALESCE(entregue_em, cancelado_em, criado_em) > ?) LIMIT 50`,
+      recente,
+    );
+    for (const p of pedidos) {
+      this.sql.exec(`UPDATE pedidos SET notif_estado=? WHERE id=?`, p.status, p.id);
+      try {
+        this.avisarPedido(p, String(p.notif_estado ?? ''));
+      } catch {
+        // segue
+      }
+    }
+  }
+
+  private avisarCorrida(c: Linha, antes: ReturnType<typeof partes>, agora: ReturnType<typeof partes>) {
+    const delivery = !!c.pedido_id;
+    const urlCli = delivery ? `/meu-pedido/${c.pedido_id}` : `/corrida/${c.id}`;
+    const urlMot = `/corrida-motorista/${c.id}`;
+    const nomeMot = String(this.um(`SELECT nome FROM motoristas WHERE id=?`, c.motorista_id)?.nome ?? 'O motorista').split(' ')[0];
+    const mudou = (s: string) => agora.status === s && antes.status !== s;
+    if (mudou('buscando')) this.notificarOfertas(c);
+    if (mudou('aceito')) {
+      const pagar = c.pagar_ao_aceitar === 1 && !c.pago_em;
+      if (delivery) this.push([c.cliente_id], '🛵 Entregador a caminho da loja', `${nomeMot} vai buscar o seu pedido.`, urlCli);
+      else
+        this.push([c.cliente_id], `🚗 ${nomeMot} aceitou a sua corrida`, pagar ? `Pague em até ${this.config().pagarAoAceitarMin} min para ${nomeMot} sair até você.` : `${nomeMot} está a caminho da coleta.`, pagar ? `/pagar?tipo=corrida&id=${c.id}` : urlCli);
+    }
+    if (agora.status === 'aceito' && agora.pago && !antes.pago && c.pagar_ao_aceitar === 1)
+      this.push([c.motorista_id], '💰 Pagamento confirmado', 'Pode ir até a coleta.', urlMot);
+    if (mudou('no_local') && !delivery)
+      this.push([c.cliente_id], `📍 ${nomeMot} chegou`, c.cliente_na_coleta === 0 ? `Chegou em ${c.coleta_nome ?? 'coleta'} para retirar.` : 'Confirme no app que ele está com você.', urlCli);
+    if (mudou('em_andamento') && c.cliente_na_coleta === 0)
+      this.push([c.cliente_id], delivery ? '🛵 Seu pedido saiu para entrega' : '📦 Retirado! A caminho da entrega', `${nomeMot} está indo até ${c.entrega_nome ?? 'você'}.`, urlCli);
+    if (agora.destino && !antes.destino) this.push([c.cliente_id], `🏠 ${nomeMot} chegou ao destino`, 'Confirme o recebimento no app.', urlCli);
+    if (mudou('entregue') && c.cliente_na_coleta === 0) this.push([c.cliente_id], delivery ? '✅ Pedido entregue' : '✅ Entregue', 'Obrigado por usar a MOVI! Avalie a entrega no app.', urlCli);
+    if (mudou('cancelado')) {
+      const por = String(c.cancelado_por ?? ''), motivo = String(c.motivo ?? '');
+      const devolve = Number(c.reembolso) > 0 ? ` ${brl(Number(c.reembolso))} voltam para você.` : '';
+      if (por !== 'cliente' && !delivery && antes.status !== 'pagamento_pendente') {
+        const texto = motivo === 'sem_motorista' ? 'Nenhum motorista pôde aceitar agora.' : motivo === 'nao_pago' ? 'O pagamento não foi feito no prazo.' : motivo === 'cliente_ausente' ? 'O motorista esperou e você não apareceu.' : 'A corrida foi cancelada.';
+        this.push([c.cliente_id], '❌ Corrida cancelada', texto + devolve, urlCli);
+      }
+      if (c.motorista_id && por !== 'motorista')
+        this.push([c.motorista_id], '❌ Corrida cancelada', motivo === 'nao_pago' ? 'O cliente não pagou. Você está livre para outra corrida.' : por === 'cliente' ? 'O cliente cancelou a corrida.' : 'A corrida foi cancelada pelo suporte.', '/motorista');
+    }
+  }
+
+  private avisarPedido(p: Linha, antes: string) {
+    const loja = this.um(`SELECT loja_nome FROM clientes WHERE id=?`, p.loja_id);
+    const urlCli = `/meu-pedido/${p.id}`;
+    if (p.status === 'aguardando_loja' && antes !== 'aguardando_loja')
+      this.push([p.loja_id], `🔔 Novo pedido #${p.codigo}`, `${brl(Number(p.subtotal))} em produtos. Aceite em até ${this.config().deliveryAceiteMin} min.`, '/pedidos-loja');
+    if (p.status === 'aceito' && antes === 'aguardando_loja')
+      this.push([p.cliente_id], `✅ ${loja?.loja_nome ?? 'A loja'} aceitou o pedido #${p.codigo}`, 'Já estamos chamando o entregador.', urlCli);
+    if (p.status === 'cancelado' && p.pago_em && antes !== 'cancelado') {
+      const por = String(p.cancelado_por ?? '');
+      const devolve = Number(p.reembolso) > 0 ? ` ${brl(Number(p.reembolso))} voltam para você.` : '';
+      if (por !== 'cliente')
+        this.push([p.cliente_id], `❌ Pedido #${p.codigo} cancelado`, (por === 'loja' ? 'A loja não pôde atender.' : p.motivo === 'loja_nao_respondeu' ? 'A loja não respondeu a tempo.' : 'O pedido foi cancelado.') + devolve, urlCli);
+      if (por !== 'loja') this.push([p.loja_id], `❌ Pedido #${p.codigo} cancelado`, por === 'cliente' ? 'O cliente cancelou antes do preparo.' : 'O pedido foi cancelado.', '/pedidos-loja');
+    }
+  }
+
   /** Chave Pix dos saques do motorista: a escolhida por ele (com tipo) ou, se nunca trocou, o CPF. */
   private chavePix(mot: Linha): { pix: string; pixTipo: string } {
     return mot.pix_tipo && mot.pix ? { pix: String(mot.pix), pixTipo: String(mot.pix_tipo) } : { pix: String(mot.cpf), pixTipo: 'cpf' };
@@ -1184,7 +1308,13 @@ export class Central extends DurableObject<Env> {
     try {
       this.manutencao();
       if (this.env.PAGARME_SECRET_KEY) this.ctx.waitUntil(this.processarEstornos().catch(() => {}));
-      return await this.rotear(req);
+      const r = await this.rotear(req);
+      try {
+        this.notificarMudancas();
+      } catch {
+        // aviso no celular nunca derruba a requisição
+      }
+      return r;
     } catch (e) {
       return erro((e as Error).message || 'Erro interno.', 500);
     }
@@ -1372,6 +1502,22 @@ export class Central extends DurableObject<Env> {
       if (eu.tipo === 'motorista' && tipo === 'selfie') this.sql.exec(`UPDATE motoristas SET selfie=? WHERE id=?`, chave, eu.id);
       if (eu.tipo === 'motorista' && tipo === 'cnh') this.sql.exec(`UPDATE motoristas SET cnh=? WHERE id=?`, chave, eu.id);
       return json({ chave });
+    }
+
+    // Notificações: o app registra o aparelho (token da Expo) de quem está logado; ao sair, remove.
+    if (p === '/v2/eu/push' && eu.tipo !== 'admin' && (metodo === 'POST' || metodo === 'DELETE')) {
+      const b = await this.corpo<{ token?: string; plataforma?: string }>(req);
+      const token = String(b.token ?? '').trim();
+      if (!/^Expo(nent)?PushToken\[[\w-]+\]$/.test(token)) return erro('Token de notificação inválido.');
+      if (metodo === 'DELETE') this.sql.exec(`DELETE FROM push_tokens WHERE token=? AND dono_id=?`, token, eu.id);
+      else {
+        const papel = eu.tipo === 'motorista' ? 'motorista' : eu.linha?.tipo === 'lojista' ? 'lojista' : 'cliente';
+        this.sql.exec(
+          `INSERT INTO push_tokens (token, dono_id, papel, plataforma, atualizado_em) VALUES (?,?,?,?,?) ON CONFLICT(token, dono_id) DO UPDATE SET papel=excluded.papel, plataforma=excluded.plataforma, atualizado_em=excluded.atualizado_em`,
+          token, eu.id, papel, String(b.plataforma ?? '').slice(0, 10) || null, iso(Date.now()),
+        );
+      }
+      return json({ ok: true });
     }
 
     // Criar ou trocar a senha (contas antigas criam a primeira sem informar a atual).
@@ -1703,6 +1849,9 @@ export class Central extends DurableObject<Env> {
       if (autor === 'motorista' && c.motorista_id === null) return erro('Corrida sem motorista.', 409);
       if (autor === 'cliente') this.avisar(`💬 Mensagem do cliente (${c.mercado_nome}): ${texto.slice(0, 120)}`, c.id);
       this.sql.exec(`INSERT INTO mensagens (corrida_id, autor, texto, criado_em) VALUES (?,?,?,?)`, c.id, autor, texto, iso(Date.now()));
+      const de = autor === 'cliente' ? 'Cliente' : autor === 'motorista' ? String(this.um(`SELECT nome FROM motoristas WHERE id=?`, c.motorista_id)?.nome ?? 'Motorista').split(' ')[0] : 'Suporte MOVI';
+      if (autor !== 'cliente') this.push([c.cliente_id], `💬 ${de}`, texto.slice(0, 140), `/chat/${c.id}`);
+      if (autor !== 'motorista' && c.motorista_id) this.push([c.motorista_id], `💬 ${de}`, texto.slice(0, 140), `/chat/${c.id}`);
     }
     const depois = Number(new URL(req.url).searchParams.get('depois') ?? 0);
     return json(this.q(`SELECT id, autor, texto, criado_em AS criadoEm FROM mensagens WHERE corrida_id=? AND id>? ORDER BY id LIMIT 200`, c.id, depois));

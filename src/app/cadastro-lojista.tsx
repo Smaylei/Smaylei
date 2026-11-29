@@ -7,6 +7,7 @@ import { BotaoInicio } from '../components/Marca';
 import { cores, raio, sombra } from '../components/tema';
 import { useApp } from '../estado/AppContext';
 import { api, ErroApi, guardarToken } from '../services/api';
+import { registrarPush } from '../services/push';
 import { cpfValido, formatarCpf } from '../services/cpf';
 
 const formatarCnpj = (t: string) =>
@@ -55,6 +56,7 @@ export default function CadastroLojista() {
           corpo: { lojaNome: loja.trim(), cnpj, nome: nome.trim(), cpf, telefone, senha, endereco: endereco.trim(), lat: pin.lat, lon: pin.lon },
         });
         await guardarToken('lojista', r.token);
+        registrarPush('lojista');
       } else {
         await api('lojista', '/v2/eu', { method: 'PUT', corpo: { nome: nome.trim(), telefone, endereco: endereco.trim(), lat: pin.lat, lon: pin.lon } });
       }

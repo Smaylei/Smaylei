@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { existsSync } from 'node:fs';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 // MOVI — um app só. Ao abrir, a pessoa escolhe: Cliente, Motorista ou Lojista (e volta pelo "Início").
@@ -7,6 +9,8 @@ type Variante = 'app' | 'admin';
 
 const CAMERA = 'A câmera é usada para a sua foto de identificação e, no caso de motoristas, para a CNH.';
 const AGENDA = 'As corridas aceitas entram na sua agenda, com lembrete 15 minutos antes.';
+// Notificações com o app fechado no Android: arquivo do projeto no Firebase (baixado no console do Firebase).
+const FIREBASE = './google-services.json';
 
 export default ({ config }: ConfigContext): ExpoConfig => {
   const v: Variante = process.env.APP_VARIANT === 'admin' ? 'admin' : 'app';
@@ -21,6 +25,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ios: { ...base.ios, infoPlist: { ...base.ios?.infoPlist, UIBackgroundModes: ['location', 'fetch'] } },
     android: {
       ...base.android,
+      ...(existsSync(FIREBASE) ? { googleServicesFile: FIREBASE } : {}),
       permissions: [...(base.android?.permissions ?? []), 'ACCESS_BACKGROUND_LOCATION', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION'],
     },
     plugins: [
@@ -37,7 +42,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ],
       ['expo-image-picker', { cameraPermission: CAMERA, photosPermission: 'Para escolher uma foto já tirada.', microphonePermission: false }],
       ['expo-calendar', { calendarPermission: AGENDA, remindersPermission: false }],
-      ['expo-notifications', {}],
+      ['expo-notifications', { icon: './assets/notification-icon.png', color: '#2DB36F' }],
     ],
   };
 };

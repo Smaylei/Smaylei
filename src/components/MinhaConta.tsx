@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { api, apagarToken, ErroApi } from '../services/api';
+import { removerPush } from '../services/push';
 import { MODO, trocarModo } from '../variante';
 import { cores, raio } from './tema';
 
@@ -45,6 +46,7 @@ export default function MinhaConta({ temSenha, onSenhaCriada }: { temSenha: bool
         text: 'Sair',
         style: 'destructive',
         onPress: async () => {
+          await removerPush(papel);
           await apagarToken(papel);
           await AsyncStorage.removeItem(papel === 'lojista' ? 'cadastro:loja:v1' : 'cadastro:casa:v1').catch(() => {});
           await trocarModo(MODO);

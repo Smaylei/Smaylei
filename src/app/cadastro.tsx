@@ -8,6 +8,7 @@ import { BotaoInicio } from '../components/Marca';
 import { cores, raio, sombra } from '../components/tema';
 import { useApp } from '../estado/AppContext';
 import { api, enviarFoto, ErroApi, guardarToken } from '../services/api';
+import { registrarPush } from '../services/push';
 import { cpfValido, formatarCpf } from '../services/cpf';
 
 
@@ -43,6 +44,7 @@ export default function Cadastro() {
       if (!temConta) {
         const r = await api<{ token: string }>(null, '/v2/clientes', { method: 'POST', corpo: { ...dados, senha } });
         await guardarToken('cliente', r.token);
+        registrarPush('cliente');
       } else {
         await api('cliente', '/v2/eu', { method: 'PUT', corpo: dados });
       }

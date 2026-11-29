@@ -5,6 +5,7 @@ import { BotaoInicio, Marca } from '../components/Marca';
 import { cores, raio } from '../components/tema';
 import { useApp } from '../estado/AppContext';
 import { api, ErroApi, guardarToken } from '../services/api';
+import { registrarPush } from '../services/push';
 import { MODO } from '../variante';
 
 type Resposta = { token: string; nome: string; telefone?: string; endereco: string | null; lat: number | null; lon: number | null; lojaNome?: string | null };
@@ -33,6 +34,7 @@ export default function Entrar() {
     try {
       const r = await api<Resposta>(null, '/v2/entrar', { method: 'POST', corpo: { perfil, documento: digitos, senha } });
       await guardarToken(perfil, r.token);
+      registrarPush(perfil);
       if (perfil !== 'motorista' && r.endereco && r.lat != null && r.lon != null) {
         await salvarCasa({ nome: r.lojaNome ?? r.nome, endereco: r.endereco, telefone: r.telefone, lat: r.lat, lon: r.lon });
         recarregarEu();

@@ -1,5 +1,6 @@
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
-import { Alert, Platform } from 'react-native';
+import { useEffect } from 'react';
+import { Alert, AppState, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { cores } from '../components/tema';
@@ -7,6 +8,8 @@ import { AppProvider } from '../estado/AppContext';
 import { AgendaProvider } from '../hooks/useAgendaCelular';
 // Registra a tarefa de localização em segundo plano (app do motorista) já na abertura do app.
 import '../services/localizacao';
+import { ouvirToques, registrarPush } from '../services/push';
+import { MODO } from '../variante';
 
 // No navegador (painel Admin web) o Alert do React Native não aparece: usa as janelas do navegador.
 if (Platform.OS === 'web') {
@@ -30,6 +33,18 @@ const TEMA_NAVEGACAO = {
 };
 
 export default function Layout() {
+  // Notificações: registra este aparelho para o perfil em uso (de novo ao voltar ao app) e abre a tela tocada.
+  useEffect(() => {
+    if (MODO !== 'cliente' && MODO !== 'motorista' && MODO !== 'lojista') return;
+    const perfil = MODO;
+    registrarPush(perfil);
+    const sair = ouvirToques();
+    const sub = AppState.addEventListener('change', (e) => e === 'active' && registrarPush(perfil));
+    return () => {
+      sair();
+      sub.remove();
+    };
+  }, []);
   return (
     <SafeAreaProvider>
       <ThemeProvider value={TEMA_NAVEGACAO}>
