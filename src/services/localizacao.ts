@@ -7,7 +7,7 @@ import * as TaskManager from 'expo-task-manager';
 import { Alert, Platform } from 'react-native';
 import { api } from './api';
 
-export const TAREFA = 'mercado-frete-localizacao';
+export const TAREFA = 'movi-localizacao';
 let ultimasOfertas = 0;
 
 Notifications.setNotificationHandler({

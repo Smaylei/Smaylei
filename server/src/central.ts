@@ -1165,7 +1165,7 @@ export class Central extends DurableObject<Env> {
     );
     const ev = linhas.map((c) =>
       [
-        'BEGIN:VEVENT', `UID:${c.id}@mercadofrete`, `DTSTAMP:${f(c.criado_em)}`, `DTSTART:${f(c.inicio)}`, `DTEND:${f(c.fim)}`,
+        'BEGIN:VEVENT', `UID:${c.id}@movi`, `DTSTAMP:${f(c.criado_em)}`, `DTSTART:${f(c.inicio)}`, `DTEND:${f(c.fim)}`,
         `SUMMARY:${esc(`${c.agendado ? '' : '🚨 '}${servicoPorId(c.servico).titulo}: ${c.coleta_nome ?? c.mercado_nome} → ${c.entrega_nome === 'Casa' ? c.cliente_nome : c.entrega_nome}`)}`,
         `LOCATION:${esc(c.coleta_endereco ?? c.endereco)}`,
         `DESCRIPTION:${esc(`${brl(Number(c.valor))}${c.descricao ? ` · ${c.descricao}` : ''} · Destino: ${c.entrega_endereco ?? c.endereco} · Mapa: https://www.google.com/maps/search/?api=1&query=${c.coleta_lat ?? c.lat},${c.coleta_lon ?? c.lon}`)}`,

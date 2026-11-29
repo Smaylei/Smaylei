@@ -2,7 +2,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 // MOVI — um app só. Ao abrir, a pessoa escolhe: Cliente, Motorista ou Lojista (e volta pelo "Início").
 // O painel Admin roda no navegador do computador: APP_VARIANT=admin npx expo export --platform web
-// (os identificadores br.com.mercadofrete.* continuam: o app atualiza por cima, sem perder o cadastro.)
+// Identificador nas lojas: br.com.movi.mobilidade (Google Play e App Store); link do app: movi://
 type Variante = 'app' | 'admin';
 
 const CAMERA = 'A câmera é usada para a sua foto de identificação e, no caso de motoristas, para a CNH.';

@@ -20,7 +20,7 @@ const env = {
   INFINITEPAY_HANDLE: 'loja',
   PAGARME_SECRET_KEY: 'sk_test_movi',
   ADMIN_TOKEN: 'senha-admin',
-  APP_SCHEME: 'mercadofrete',
+  APP_SCHEME: 'movi',
   DOCS: {
     put: async (k, v, o) => void arquivos.set(k, { v, ct: o?.httpMetadata?.contentType }),
     get: async (k) => (arquivos.has(k) ? { body: arquivos.get(k).v, httpMetadata: { contentType: arquivos.get(k).ct } } : null),

@@ -77,7 +77,7 @@ export default function Checkout() {
       setTimeout(conferir, 1200);
       return true;
     }
-    if (/^(mercadofrete|intent|market):/i.test(url)) return false;
+    if (/^(movi|mercadofrete|intent|market):/i.test(url)) return false;
     // Links de banco/Pix (outros apps) abrem fora; o resto continua aqui dentro.
     if (!/^https?:/i.test(url)) {
       Linking.openURL(url).catch(() => {});

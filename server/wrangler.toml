@@ -18,7 +18,7 @@ bucket_name = "mercado-frete-docs"
 
 [vars]
 INFINITEPAY_HANDLE = "smayleiluiz"
-APP_SCHEME = "mercadofrete"
+APP_SCHEME = "movi"
 
 # Segredos (nunca no arquivo):
 #   npx wrangler secret put INFINITEPAY_API_KEY

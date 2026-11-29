@@ -118,7 +118,7 @@ npm run typecheck
 ```
 
 Para publicar nas lojas: `npx eas-cli@latest build --platform android|ios` e depois
-`npx eas-cli@latest submit`. Os identificadores (`br.com.mercadofrete.app`) estão em `app.json`.
+`npx eas-cli@latest submit`. Os identificadores (`br.com.movi.mobilidade`) estão em `app.json`.
 
 ## Estrutura
 
@@ -153,7 +153,7 @@ A pessoa cadastra o endereço marcando a casa no mapa; depois cada mercado já m
 - **Checkout integrado:** ativado na conta (testado: a API devolve `{ "url": "https://checkout.infinitepay.io/smayleiluiz?lenc=..." }`).
 - **Confirmação automática no servidor (webhook):** ainda não implementada; hoje a confirmação
   acontece quando o cliente volta do checkout para o app.
-- **Retorno ao app:** a InfinitePay só aceita `redirect_url` https (recusa `mercadofrete://`).
+- **Retorno ao app:** a InfinitePay só aceita `redirect_url` https (recusa `movi://`).
   Enquanto não houver uma página https de retorno (`URL_RETORNO_PAGAMENTO` em `src/config.ts`),
   o checkout abre sem retorno e o cliente vê o comprovante na própria InfinitePay.
 - **API Key (`inchk_...`):** só no servidor, nunca no app nem no repositório. Ela habilita
@@ -185,13 +185,13 @@ npx eas-cli@latest build -p android --profile production
 npx eas-cli@latest submit -p android
 ```
 
-Ícone, splash, nome ("Mercado Frete") e identificadores (`br.com.mercadofrete.app`) estão em
+Ícone, splash, nome ("MOVI") e identificadores (`br.com.movi.mobilidade`, link `movi://`) estão em
 `app.json`. A numeração de versão é controlada pela EAS (`appVersionSource: remote`).
 
 ## App Admin ("Frete Admin")
 
 Mesmo projeto, outra variante (`APP_VARIANT=admin`): nome, ícone e identificador próprios
-(`br.com.mercadofrete.admin`).
+(roda no navegador: https://movi-admin.mercado-frete-pagamentos.workers.dev).
 
 - **Painel:** fretes próximos, aguardando pagamento e histórico; cliente, WhatsApp, endereço
   (botão Navegar), mercado e valor; Concluir/Cancelar. Interruptor **Aceitando pedidos** e botão
