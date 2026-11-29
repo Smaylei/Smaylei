@@ -56,6 +56,18 @@
       "expo-secure-store"
     ],
     "scheme": "mercadofrete",
-    "backgroundColor": "#0A0B0D"
+    "backgroundColor": "#0A0B0D",
+    "extra": {
+      "variante": "cliente",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "2b64bed8-2584-4180-bcac-80261f5c38ae"
+      }
+    },
+    "owner": "smaylei"
   }
 }
