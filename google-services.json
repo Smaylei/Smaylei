@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "783212499175",
+    "project_id": "movimobi",
+    "storage_bucket": "movimobi.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:783212499175:android:c46ff3a3e7de4383349242",
+        "android_client_info": {
+          "package_name": "br.com.movi.mobilidade"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBXiJfcJtL9aKfQTOo3JaWCyARDF595oAU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
